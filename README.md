@@ -36,6 +36,18 @@ docker compose logs --tail 10 generator
 
 ## Проверка записи
 
+Когда Superset готов и генератор создал таблицы, выполните из корня проекта:
+
+```powershell
+python -X utf8 superset/provision_dashboard.py
+python -X utf8 superset/build_dashboard.py
+```
+
+Откройте [«Боевая телеметрия MMORPG»](http://localhost:8088/superset/dashboard/mmorpg-telemetry/).
+Скрипты обновляют датасеты, чарты и раскладку при повторном запуске. При изменении
+настроек укажите те же `SUPERSET_ADMIN_PASSWORD` и `CLICKHOUSE_DATABASE` в окружении
+терминала, что и у контейнеров.
+
 В SQL Lab (соединение ClickHouse) или ClickHouse Play выполните запрос несколько раз с интервалом 5 секунд:
 
 ```sql
