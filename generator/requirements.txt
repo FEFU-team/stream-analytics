@@ -1,0 +1,2 @@
+clickhouse-connect==0.8.18
+pydantic-settings>=2.6,<3

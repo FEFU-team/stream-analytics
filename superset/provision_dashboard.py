@@ -7,19 +7,25 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-KPI = "MMORPG — всего событий"
-EVENTS = "MMORPG — события по часам и серверам"
-ANOMALIES = "MMORPG — аномалии по часам и серверам"
-ACTIONS = "MMORPG — активности по типам"
-GOLD = "MMORPG — топ игроков по золоту"
-HOURLY = "hourly_realm_activity"
-COMBAT = "combat_events_enriched"
+KPI = "События"
+PLAYERS = "Игроки"
+PING = "Средний пинг, мс"
+RATE = "Доля аномалий"
+EVENTS = "Динамика игровой активности по серверам · события за час"
+ACTIONS = "Распределение активностей"
+HEAT = "Активность по дням и часам · UTC"
+COMBAT = "mmorpg_overview"
 
 COMBAT_SQL = """
-SELECT e.timestamp AS timestamp, e.player_id AS player_id, p.nickname AS nickname,
+SELECT e.timestamp AS timestamp, e.player_id AS player_id,
        p.server_realm AS server_realm, p.char_class AS char_class,
-       e.action_type AS action_type, e.gold_delta AS gold_delta,
-       e.score_points AS score_points, e.is_anomaly AS is_anomaly
+       e.action_type AS action_type, e.ping_ms AS ping_ms, e.is_anomaly AS is_anomaly,
+       leftPad(toString(toHour(e.timestamp)), 2, '0') AS hour_utc,
+       arrayElement(['1 Пн','2 Вт','3 Ср','4 Чт','5 Пт','6 Сб','7 Вс'],
+                    toDayOfWeek(e.timestamp)) AS weekday,
+       CASE e.action_type WHEN 'raid_boss' THEN 'Рейд' WHEN 'mythic_dungeon' THEN 'Подземелье'
+            WHEN 'pvp_arena' THEN 'Арена PvP' WHEN 'crafting' THEN 'Крафт'
+            ELSE e.action_type END AS activity
 FROM fact_combat_events AS e
 INNER JOIN dim_players AS p ON e.player_id = p.player_id
 """.strip()
@@ -27,7 +33,7 @@ INNER JOIN dim_players AS p ON e.player_id = p.player_id
 
 class SupersetAPI:
     def __init__(self):
-        self.base = os.getenv("SUPERSET_BASE", "http://localhost:8088/api/v1").rstrip("/")
+        self.base = os.getenv("SUPERSET_BASE", "http://127.0.0.1:8088/api/v1").rstrip("/")
         self.opener = urllib.request.build_opener(
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
         )
@@ -84,21 +90,28 @@ def metric(expression, label):
 
 def save_chart(api, name, viz, dataset, temporal, *, columns=(), expression, label, timeseries=False):
     measure = metric(expression, label)
-    limit = 10000 if timeseries else 10
+    limit = 100000 if timeseries else 168
     form = {
         "datasource": f"{dataset}__table", "viz_type": viz,
         "granularity_sqla": temporal, "time_range": "No filter",
         "adhoc_filters": [], "row_limit": limit, "color_scheme": "supersetColors",
     }
     grouped = list(columns)
-    if timeseries:
+    if viz == "big_number_total":
+        form.update(metric=measure, y_axis_format=".2%" if name == RATE else ".1f" if name == PING else ",.0f")
+    elif timeseries:
         form.update(x_axis=temporal, time_grain_sqla="PT1H", metrics=[measure],
-                    groupby=grouped, show_legend=True)
-    elif viz == "table":
-        form.update(query_mode="aggregate", groupby=grouped, metrics=[measure],
-                    order_desc=True, include_search=True)
+                    groupby=grouped, show_legend=True, rich_tooltip=True,
+                    zoomable=False, truncateYAxis=False, y_axis_format=",.0f")
+    elif viz == "heatmap_v2":
+        form.update(all_columns_x=grouped[0], all_columns_y=grouped[1],
+                    x_axis=grouped[0], groupby=[grouped[1]], metric=measure,
+                    linear_color_scheme="schemeBlues", normalize_across="heatmap",
+                    sort_x_axis="alpha_asc", sort_y_axis="alpha_desc",
+                    show_legend=False, show_values=False)
     else:
-        form.update(groupby=grouped, metric=measure, show_legend=True, label_type="percent")
+        form.update(groupby=grouped, metric=measure, show_legend=True, label_type="percent",
+                    donut=True, show_labels=True, legendOrientation="right")
 
     query = {
         "columns": ([temporal] if timeseries else []) + grouped,
@@ -130,23 +143,22 @@ def main():
         raise RuntimeError("Start Superset with the ClickHouse connection first")
     schema = os.getenv("CLICKHOUSE_DATABASE", "analytics")
     database_id = database["id"]
-    datasets = {}
-    for name, sql in ((HOURLY, None), (COMBAT, COMBAT_SQL)):
-        payload = {"table_name": name, "database": database_id, "schema": schema}
-        if sql:
-            payload["sql"] = sql
-        datasets[name] = api.save("dataset", payload, table_name=name)
-
-    hourly, combat = datasets[HOURLY], datasets[COMBAT]
-    save_chart(api, KPI, "big_number_total", hourly, "hour", expression="SUM(events)", label="События")
-    save_chart(api, EVENTS, "echarts_timeseries_line", hourly, "hour", columns=("server_realm",),
-               expression="SUM(events)", label="События", timeseries=True)
-    save_chart(api, ANOMALIES, "echarts_timeseries_line", hourly, "hour", columns=("server_realm",),
-               expression="SUM(anomalies)", label="Аномалии", timeseries=True)
-    save_chart(api, ACTIONS, "pie", combat, "timestamp", columns=("action_type",),
-               expression="COUNT(*)", label="События")
-    save_chart(api, GOLD, "table", combat, "timestamp", columns=("nickname",),
-               expression="SUM(gold_delta)", label="Золото")
+    dataset = api.save("dataset", {
+        "table_name": COMBAT, "database": database_id, "schema": schema, "sql": COMBAT_SQL,
+    }, table_name=COMBAT)
+    for name, expression in (
+        (KPI, "COUNT(*)"), (PLAYERS, "uniqExact(player_id)"),
+        (PING, "AVG(ping_ms)"), (RATE, "countIf(is_anomaly) / nullIf(count(), 0)"),
+    ):
+        save_chart(api, name, "big_number_total", dataset, "timestamp",
+                   expression=expression, label=name)
+    for name, viz, columns in (
+        (EVENTS, "echarts_timeseries_line", ("server_realm",)),
+        (ACTIONS, "pie", ("activity",)),
+        (HEAT, "heatmap_v2", ("hour_utc", "weekday")),
+    ):
+        save_chart(api, name, viz, dataset, "timestamp", columns=columns,
+                   expression="COUNT(*)", label="События", timeseries=name == EVENTS)
 
 
 if __name__ == "__main__":

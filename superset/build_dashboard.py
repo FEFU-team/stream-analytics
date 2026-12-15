@@ -2,11 +2,21 @@
 
 import json
 
-from provision_dashboard import ACTIONS, ANOMALIES, COMBAT, EVENTS, GOLD, HOURLY, KPI, SupersetAPI
+from provision_dashboard import (
+    ACTIONS, COMBAT, EVENTS, HEAT, KPI, PING, PLAYERS, RATE, SupersetAPI,
+)
 
 TITLE = "Боевая телеметрия MMORPG"
 SLUG = "mmorpg-telemetry"
-ROWS = ((KPI,), (EVENTS, ANOMALIES), (ACTIONS, GOLD))
+ROWS = ((KPI, PLAYERS, PING, RATE), (EVENTS,), (ACTIONS, HEAT))
+CSS = """
+@media (min-width: 1000px) and (max-height: 849px) {
+  .grid-container { zoom: .84; }
+}
+@media (min-width: 1000px) and (max-height: 739px) {
+  .grid-container { zoom: .72; }
+}
+"""
 
 
 def build_layout(charts):
@@ -29,8 +39,8 @@ def build_layout(charts):
             row["children"].append(node_id)
             layout[node_id] = {
                 "id": node_id, "type": "CHART", "children": [], "parents": [*parents, row_id],
-                "meta": {"chartId": chart_id, "sliceName": name, "width": 12 // len(names),
-                         "height": 14 if name == KPI else 42},
+                "meta": {"chartId": chart_id, "sliceName": name, "width": (5, 7)[names.index(name)] if index == 2 else 12 // len(names),
+                         "height": (15, 27, 33)[index]},
             }
     return layout
 
@@ -48,22 +58,24 @@ def main():
     api = SupersetAPI()
     names = [name for row in ROWS for name in row]
     charts = {name: api.find("chart", slice_name=name) for name in names}
-    datasets = {name: api.find("dataset", table_name=name) for name in (HOURLY, COMBAT)}
-    if not all(charts.values()) or not all(datasets.values()):
+    dataset = api.find("dataset", table_name=COMBAT)
+    if not all(charts.values()) or not dataset:
         raise RuntimeError("Run provision_dashboard.py before building the dashboard")
     chart_ids = {name: chart["id"] for name, chart in charts.items()}
-    filters = [
-        native_filter("period", "Период", "filter_time", [{}], {"enableEmptyFilter": False}),
-        native_filter("realm", "Сервер", "filter_select", [
-            {"datasetId": datasets[HOURLY]["id"], "column": {"name": "server_realm"}},
-        ], {"multiSelect": True, "searchAllOptions": False, "enableEmptyFilter": False}),
-    ]
+    filters = [native_filter("time", "Период", "filter_time", [{}], {"enableEmptyFilter": False})]
+    for column, title in (("server_realm", "Сервер"), ("char_class", "Класс"),
+                          ("activity", "Тип активности")):
+        filters.append(native_filter(column, title, "filter_select", [
+            {"datasetId": dataset["id"], "column": {"name": column}},
+        ], {"multiSelect": True, "searchAllOptions": False, "enableEmptyFilter": False}))
     dashboard = api.save("dashboard", {
-        "dashboard_title": TITLE, "slug": SLUG, "published": True,
+        "dashboard_title": TITLE, "slug": SLUG, "published": True, "css": CSS,
         "position_json": json.dumps(build_layout(chart_ids)),
         "json_metadata": json.dumps({
-            "native_filter_configuration": filters,
-            "cross_filters_enabled": True, "default_filters": "{}",
+            "positions": build_layout(chart_ids),
+            "native_filter_configuration": filters, "filter_bar_orientation": "HORIZONTAL",
+            "label_colors": {"Gordunni": "#007C91", "Silvermoon": "#7856B5", "Warsong": "#CC661D"},
+            "cross_filters_enabled": False, "default_filters": "{}",
         }),
     }, slug=SLUG)
     for chart_id in chart_ids.values():

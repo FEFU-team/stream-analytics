@@ -1,0 +1,24 @@
+# Подключается только явно поверх docker-compose.yml.
+x-telemetry: &telemetry
+  CLICKHOUSE_DATABASE: analytics_10m
+
+services:
+  generator:
+    environment:
+      <<: *telemetry
+      GENERATOR_PLAYER_COUNT: "10000"
+      GENERATOR_SEASONAL_VOLUME: "true"
+      GENERATOR_BACKFILL_START: "2026-11-04T23:00:00+00:00"
+      GENERATOR_BACKFILL_STEP_SECONDS: "0.32"
+      GENERATOR_BATCH_SIZE: "10000"
+      GENERATOR_REALTIME_STEP_SECONDS: "1"
+  ui:
+    environment: *telemetry
+  jupyter:
+    environment: *telemetry
+  superset:
+    environment: *telemetry
+    volumes: [superset_10m:/app/superset_home]
+
+volumes:
+  superset_10m:
