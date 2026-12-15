@@ -1,0 +1,1 @@
+"""MMORPG telemetry generator."""

@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Телеметрия MMORPG</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="header-inner">
+    <div class="brand">
+      <div class="logo">◉</div>
+      <div class="brand-name">Телеметрия MMORPG</div>
+    </div>
+    <div class="brand-sub">статус · поток данных · ClickHouse</div>
+    <div class="header-right">
+      <a href="http://localhost:8088">Superset</a>
+      <a href="http://localhost:8888">Jupyter</a>
+      <span class="live"><span class="dot" id="liveDot"></span><span id="liveText">опрашиваю…</span></span>
+      <span id="clock"></span>
+      <button class="theme-toggle" id="themeBtn" onclick="toggleTheme()" title="Сменить тему">🌙</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <div class="grid">
+    <div class="card">
+      <div class="card-label">ClickHouse</div>
+      <div id="chPill" class="pill loading">…</div>
+      <div id="chLatency" class="card-sub"></div>
+    </div>
+    <div class="card">
+      <div class="card-label">Superset</div>
+      <div id="ssPill" class="pill loading">…</div>
+      <div id="ssHttp" class="card-sub"></div>
+    </div>
+    <div class="card">
+      <div class="card-label">Генератор</div>
+      <div id="genPill" class="pill loading">…</div>
+      <div id="genStats" class="card-sub"></div>
+    </div>
+    <div class="card">
+      <div class="card-label">Всего строк</div>
+      <div id="rowsTotal" class="card-value">—</div>
+      <div id="rowsMinute" class="card-sub"></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head">
+      <div class="seg">
+        <button id="tabStatus" class="active" onclick="showTab('status')">Статус</button>
+        <button id="tabData" onclick="showTab('data')">Данные в ClickHouse</button>
+        <button id="tabLogs" onclick="showTab('logs')">Логи</button>
+      </div>
+    </div>
+    <div class="panel-body">
+      <div id="statusView">
+        <h2>Метрики в реальном времени</h2>
+        <div class="charts-row">
+          <div class="chart-card">
+            <div class="chart-title">Задержка ClickHouse, мс</div>
+            <div class="chart" id="latChart"></div>
+          </div>
+          <div class="chart-card">
+            <div class="chart-title">Поток данных, строк/опрос</div>
+            <div class="chart" id="rateChart"></div>
+          </div>
+        </div>
+
+        <h2 style="margin-top:22px">Состояние генерации</h2>
+        <div class="gen-status" id="genStatus">
+          <div class="gen-mode" id="genMode">—</div>
+          <div class="progress"><div class="progress-bar" id="genProgress" style="width:0%"></div></div>
+          <div class="gen-meta">
+            <span>текущий таймстемп: <b class="mono" id="genCurrentTs">—</b></span>
+            <span>событий в историческом батче: <b id="genBatchSize">—</b></span>
+          </div>
+        </div>
+        <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <button class="stop" id="stopBtn" onclick="stopGenerator()">⏹ Стоп генератора</button>
+          <form id="batchForm">
+            <label>Событий в историческом батче <input id="batchInput" type="number" min="1" max="10000" required></label>
+            <button class="ghost" type="submit">Применить</button>
+            <span id="batchMessage" role="status"></span>
+          </form>
+          <span id="stopMsg"></span>
+        </div>
+
+        <h2 style="margin-top:22px">Аптайм сервисов</h2>
+        <div id="uptime"></div>
+
+        <h2 style="margin-top:22px">Поток данных</h2>
+        <div class="rows" id="flowDetail"></div>
+        <h2 style="margin-top:22px">Службы</h2>
+        <div class="rows" id="services"></div>
+      </div>
+      <div id="dataView">
+        <h2>Просмотр таблиц</h2>
+        <div class="controls">
+          <select id="tableSel"></select>
+          <select id="limitSel">
+            <option>10</option><option selected>20</option><option>50</option><option>100</option>
+          </select>
+          <button class="ghost" onclick="loadData()">Обновить</button>
+          <span id="dataMeta"></span>
+        </div>
+        <div class="filters" id="filters">
+          <div class="f-group f-search">
+            <label>Поиск</label>
+            <input type="text" id="fSearch" placeholder="по тексту…">
+          </div>
+          <div class="f-group" id="grpPlayer">
+            <label>Игрок</label>
+            <select id="fPlayer"><option value="">все</option></select>
+          </div>
+          <div class="f-group" id="grpAction">
+            <label>Действие</label>
+            <select id="fAction"><option value="">все</option></select>
+          </div>
+          <div class="f-group" id="grpAnomaly">
+            <label>Аномалии</label>
+            <select id="fAnomaly"><option value="">все</option><option value="1">да</option><option value="0">нет</option></select>
+          </div>
+          <div class="f-group" id="grpRealm">
+            <label for="fRealm">Сервер</label>
+            <select id="fRealm"><option value="">все</option></select>
+          </div>
+          <div class="f-group">
+            <label>От, UTC</label>
+            <div class="range-pick"><input type="date" id="fFromDate"><input type="time" id="fFromTime"></div>
+          </div>
+          <div class="f-group">
+            <label>До, UTC</label>
+            <div class="range-pick"><input type="date" id="fToDate"><input type="time" id="fToTime"></div>
+          </div>
+          <div class="f-group" id="grpAgg">
+            <label>Агрегация</label>
+            <div class="seg-mini" id="aggSeg">
+              <button data-agg="" class="active" onclick="setAgg('');renderActiveFilters();loadData()">сырые</button>
+              <button data-agg="minute" onclick="setAgg('minute');renderActiveFilters();loadData()">по мин</button>
+              <button data-agg="hour" onclick="setAgg('hour');renderActiveFilters();loadData()">по час</button>
+            </div>
+          </div>
+          <div class="f-actions">
+            <button class="primary" onclick="loadData()">Применить</button>
+            <button class="ghost" onclick="clearFilters()">Сброс</button>
+          </div>
+        </div>
+        <div class="active-filters" id="activeFilters"></div>
+        <div class="charts-row" id="aggregationCharts" hidden>
+          <div class="chart-card">
+            <div class="chart-title">Средний игровой пинг, мс</div>
+            <div class="chart" id="pingChart"></div>
+          </div>
+          <div class="chart-card">
+            <div class="chart-title">Аномальные события</div>
+            <div class="chart" id="anomalyChart"></div>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table id="dataTable"><thead></thead><tbody></tbody></table>
+        </div>
+      </div>
+      <div id="logsView">
+        <h2>Логи контейнеров</h2>
+        <div class="log-tabs" id="logTabs"></div>
+        <div class="log-controls">
+          <select id="logTail">
+            <option>100</option><option selected>300</option><option>1000</option>
+          </select>
+          <label class="log-auto"><input type="checkbox" id="logAuto" checked> автообновление</label>
+          <span id="logMeta" class="mut"></span>
+        </div>
+        <pre class="log-view" id="logView">—</pre>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
