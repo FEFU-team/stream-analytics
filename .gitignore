@@ -47,3 +47,6 @@ logs/
 
 # Jupyter Notebook checkpoints
 .ipynb_checkpoints/
+
+# Local copy of the instructor's repository
+/RealTime-AnalyticsPlatform/
